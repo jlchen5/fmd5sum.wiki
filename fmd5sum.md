@@ -1,79 +1,137 @@
+# CLI and Python Usage
 
-# Install fmd5sum
-- Using pip
+## Command-line interface
+
+After installation, run either the console command:
 
 ```bash
-$ pip install fmd5sum
+fmd5sum file1.txt file2.img
 ```
 
-# Usage
-After installation, you can use fmd5sum directly from the command line to calculate MD5 hashes of files.
+or the equivalent module entry point:
 
-## Using fmd5sum from the Command Line
 ```bash
-$ python fmd5sum.py file1.txt file2.txt
+python -m fmd5sum file1.txt file2.img
 ```
 
-This command will print the MD5 hashes of `file1.txt` and `file2.txt`.
+Each successful file produces one line containing the hexadecimal checksum,
+two spaces, and the input path:
 
-**Example Output**
-~~~
+```text
 a5d3b47dafc67a8455a614addd4957ad  file1.txt
-3ad5d947da67a8575a3abfaadd4547bd  file2.txt
-ab45b947ee67a9375ac41faadd1157cd  file3.txt
-~~~
-
-## Using fmd5sum as a Python Module
-If you prefer to use fmd5sum within a Python script, here’s how you can do it:
-```python
-from fmd5sum.fmd5sum import md5sum
-
-# Example usage of the md5sum function
-file_path = 'example.txt'
-hash_result = md5sum(file_path)
-print(f"The MD5 sum of {file_path} is {hash_result}")
+3ad5d947da67a8575a3abfaadd4547bd  file2.img
 ```
 
-This script imports the md5sum function from the fmd5sum module and uses it to calculate the MD5 hash of example.txt.
+Output remains in the same order as the input arguments, even when files are
+processed concurrently.
 
-## Advanced Usage - Handling Multiple Files
-If you want to handle multiple files within a script and utilize the concurrent processing, you could extend the module's functionality like this:
-```python
-from fmd5sum.fmd5sum import md5sum, main
-import sys
+## Options
 
-# Function to process multiple files
-def process_files(files):
-    for file in files:
-        print(f"{md5sum(file)}  {file}")
+```text
+usage: fmd5sum [-h] [-j WORKERS] [-b BLOCKSIZE] files [files ...]
 
-if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        process_files(sys.argv[1:])
-    else:
-        print("Usage: python -m fmd5sum <file1> <file2> ...", file=sys.stderr)
+positional arguments:
+  files                 Files or wildcard patterns to process
 
-```
-This script allows the fmd5sum module to be used as a standalone script or imported module that processes multiple files given as command line arguments.
-
-## Summary of Functions
-- `md5sum(filename, blocksize=65536)`: Computes the MD5 hash for a given filename with an optional blocksize parameter.
-- `main()`: Entry point for the command line utility (if you have implemented it to handle command line arguments).
-
-## Error handling
-Implement error handling in your scripts and functions to manage situations like file not found errors, permission errors, and others that may occur during file operations.
-
-```python
-try:
-    hash_result = md5sum(file_path)
-    print(f"The MD5 sum of {file_path} is {hash_result}")
-except IOError as e:
-    print(f"Error processing file {file_path}: {str(e)}")
+options:
+  -h, --help            Show help and exit
+  -j, --workers         Number of worker threads (default: up to 8)
+  -b, --blocksize       I/O block size in bytes (default: 512 KiB)
 ```
 
-Using these instructions, you can effectively use `fmd5sum` to calculate MD5 checksums, either through the command line interface or within other Python scripts, leveraging its concurrency features for better performance with multiple files.
+Both `--workers` and `--blocksize` must be positive integers.
 
-# Notes
-- Performance: While this script adds concurrency, its performance benefit will primarily be seen when processing multiple files due to the overhead of starting Python and loading libraries. The read operation's optimization (by using a large block size) also helps with very large files.    Installation: Make sure you have Python installed on your system to use this script. Most Linux systems have Python installed by default.
-- Limitations: For single, especially smaller, files, the original md5sum might still outperform this script due to the overhead of Python.
+## Wildcard patterns
 
+`fmd5sum` expands wildcard patterns itself, so quoted patterns work consistently
+on Windows, macOS, and Linux:
+
+```bash
+fmd5sum "images/*.jpg" "images/*.png"
+```
+
+Recursive `**` patterns are also supported:
+
+```bash
+fmd5sum "data/**/*.bin"
+```
+
+Quote patterns when cross-platform behavior matters. On Unix-like shells, an
+unquoted pattern may be expanded by the shell before `fmd5sum` receives it.
+
+## Tuning concurrency
+
+```bash
+fmd5sum --workers 4 --blocksize 1048576 file1.iso file2.iso
+```
+
+Concurrency is applied across independent files. A single file is read by one
+worker because standard MD5 has a sequential chaining dependency. The default
+worker count is capped at eight and never exceeds the number of input files or
+available CPUs.
+
+Increasing the worker count does not always improve performance. Storage speed,
+file sizes, cache state, and the number of independent devices usually matter
+more than the CPU count.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Every file was processed successfully. |
+| `1` | At least one file could not be processed. Valid checksums are still printed. |
+| `2` | Command-line arguments were invalid. |
+
+Example for automation:
+
+```bash
+if fmd5sum artifact.bin; then
+  echo "Checksum completed"
+else
+  echo "Checksum failed" >&2
+fi
+```
+
+## Python API
+
+The public functions can be imported directly from `fmd5sum`:
+
+```python
+from fmd5sum import md5sum, process_files
+
+checksum = md5sum("path/to/file.ext")
+if checksum is not None:
+    print(checksum)
+
+status = process_files(
+    ["file1.txt", "file2.img"],
+    max_workers=4,
+    blocksize=1024 * 1024,
+)
+```
+
+### `md5sum(filename, blocksize=65536)`
+
+- Returns the hexadecimal MD5 digest on success.
+- Returns `None` and writes an error to stderr when the file cannot be read.
+- Raises `ValueError` when `blocksize` is zero or negative.
+- Accepts strings and path-like objects.
+
+### `process_files(files, max_workers=None, blocksize=524288)`
+
+- Prints successful checksums to stdout.
+- Prints file I/O errors to stderr.
+- Returns `0` when all files succeed or the iterable is empty.
+- Returns `1` when at least one file fails.
+- Raises `ValueError` for a non-positive worker count or block size.
+
+## Empty files
+
+An empty file is valid and produces the standard MD5 digest:
+
+```text
+d41d8cd98f00b204e9800998ecf8427e
+```
+
+This is different from a processing failure, which returns `None` from the API
+and causes the CLI to exit with status `1`.
